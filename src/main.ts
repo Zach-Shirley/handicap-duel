@@ -64,6 +64,7 @@ let mode: Screen = 'menu';
 let host: HostLink | null = null;
 let guest: GuestLink | null = null;
 let state: GameState | null = null;
+let paused = false;
 let names: [string, string] = ['Player 1', 'Player 2'];
 let guestInput: Vec = { x: 0, y: 0 };
 let guestInputAt = 0;
@@ -553,6 +554,7 @@ async function goFullscreen() {
 }
 
 function leave() {
+  paused = false;
   releaseAwake();
   host?.destroy();
   host = null;
@@ -595,6 +597,7 @@ canvas.addEventListener('pointerup', (e) => {
   downAt = null;
   // Ignore drags (thumb slid across the screen).
   if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 24) return;
+  if (paused) return;
   const hit = renderer.hitTtt(e.clientX, e.clientY);
   if (!hit) return;
   unlockAudio();
@@ -610,6 +613,7 @@ canvas.addEventListener('pointerup', (e) => {
 // ---------- main loop ----------
 const FIXED = 1 / 120;
 let acc = 0;
+let endShown = false;
 let last = performance.now();
 
 function guestView(now: number): Snapshot | null {
@@ -639,8 +643,7 @@ function tick(now: number) {
   last = now;
 
   if ((mode === 'host' || mode === 'practice') && state) {
-    const prevPhase = state.phase;
-    acc += dt;
+    if (!paused) acc += dt;
     while (acc >= FIXED) {
       const stale = now - guestInputAt > 500;
       const inputs: [Vec, Vec] =
@@ -666,11 +669,14 @@ function tick(now: number) {
       pendingNetEvents = [];
       lastSend = now;
     }
-    if (state.phase === 'matchOver' && prevPhase !== 'matchOver') {
+    // A tic-tac-toe move ends the match between ticks, so remember whether the buttons are up instead of watching for the change here.
+    if (state.phase !== 'matchOver') endShown = false;
+    else if (!endShown) {
+      endShown = true;
       if (mode === 'host') matchOverPanel(true);
       else practiceOver();
     }
-    const canPlay = state.mode === 'ttt' && state.phase === 'playing' && (mode === 'practice' || state.ttt.turn === 0);
+    const canPlay = state.mode === 'ttt' && state.phase === 'playing' && (mode === 'practice' ? !paused : state.ttt.turn === 0);
     renderer.draw({ snap: snapOf(state), names, me: mode === 'host' ? 0 : null, canPlay }, dt);
   } else if (mode === 'guest') {
     if (now - lastSend >= 33) {
@@ -695,6 +701,22 @@ function frame(now: number) {
   tick(now);
   requestAnimationFrame(frame);
 }
+
+/** Practice shares one screen, so it can wait. A match between two devices can't. */
+function pausePractice() {
+  if (mode !== 'practice' || !state || state.phase === 'matchOver' || paused) return;
+  paused = true;
+  show(`<div class="panel bottom"><p>Paused</p><button class="primary" id="resume">Resume</button><button id="menu">Menu</button></div>`);
+  document.getElementById('resume')!.addEventListener('click', () => {
+    paused = false;
+    show('');
+  });
+  document.getElementById('menu')!.addEventListener('click', leave);
+}
+window.addEventListener('blur', pausePractice);
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pausePractice();
+});
 
 function practiceOver() {
   show(`<div class="panel bottom"><button class="primary" id="again">Play again</button><button id="menu">Menu</button></div>`);
