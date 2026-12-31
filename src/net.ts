@@ -42,6 +42,8 @@ export interface Snapshot {
   roundWinner: 0 | 1 | null;
   handicap: Handicaps;
   handicapBefore: Handicaps;
+  /** Level against the robot after and before this round; only on the screen playing it. */
+  solo?: { level: number; before: number; best: number | null } | null;
 }
 
 export type HostMsg =

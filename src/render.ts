@@ -1,5 +1,5 @@
-import { ARENA, BIG_COIN_R, BLAST_R, CELL, COIN_R, GRID_N, GRID_W, METEOR_WARN, MODE_INFO, type GameEvent } from './game';
-import { describeChange, pct } from './handicap';
+import { ARENA, BIG_COIN_R, BLAST_R, CELL, COIN_R, GRID_N, GRID_W, METEOR_WARN, MODE_INFO, winsNeeded, type GameEvent } from './game';
+import { describeChange, pct, shownLevel } from './handicap';
 import type { Snapshot } from './net';
 import type { TouchStick } from './input';
 
@@ -41,6 +41,8 @@ export interface View {
   stick?: TouchStick | null;
   /** Menu backdrop: arena only, no scoreboard or banners. */
   idle?: boolean;
+  /** Shown under the first countdown when playing alone. */
+  controls?: string;
   /** Tic-tac-toe: this screen may place a mark right now (enables hover). */
   canPlay?: boolean;
 }
@@ -515,10 +517,13 @@ export class Renderer {
         ctx.arc(0, 0, R + 6, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p.speed);
         ctx.stroke();
       }
-      ctx.fillStyle = 'rgba(0,0,0,0.25)';
-      ctx.beginPath();
-      ctx.arc(0, 0, R * 0.45, 0, Math.PI * 2);
-      ctx.fill();
+      if (view.snap.solo && i === 1) this.drawRobotFace(R, p, view.snap.players[0]);
+      else {
+        ctx.fillStyle = 'rgba(0,0,0,0.25)';
+        ctx.beginPath();
+        ctx.arc(0, 0, R * 0.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
       if (!p.alive) {
         ctx.globalAlpha = 1;
         ctx.strokeStyle = '#fff';
@@ -534,7 +539,7 @@ export class Renderer {
       ctx.font = '600 17px "Fredoka", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'bottom';
-      const label = view.me === i ? `${view.names[i]} (you)` : view.names[i];
+      const label = view.me === i && view.names[i] !== 'You' ? `${view.names[i]} (you)` : view.names[i];
       // When the dots are touching, put the guest's label underneath.
       const o = view.snap.players[1 - i];
       const close = Math.abs(o.x - p.x) < 130 && Math.abs(o.y - p.y) < 70 + R;
@@ -546,6 +551,21 @@ export class Renderer {
       }
       ctx.restore();
     });
+  }
+
+  /** A visor with two eyes that watch the other player. */
+  private drawRobotFace(R: number, p: { x: number; y: number }, foe: { x: number; y: number }) {
+    const { ctx } = this;
+    const a = Math.atan2(foe.y - p.y, foe.x - p.x);
+    ctx.fillStyle = '#0b2530';
+    roundRect(ctx, -R * 0.66, -R * 0.42, R * 1.32, R * 0.78, R * 0.3);
+    ctx.fill();
+    ctx.fillStyle = '#d9fbff';
+    for (const side of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(side * R * 0.3 + Math.cos(a) * R * 0.11, -R * 0.03 + Math.sin(a) * R * 0.11, R * 0.15, 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   private drawEffects(dt: number) {
@@ -622,7 +642,7 @@ export class Renderer {
       ctx.fillStyle = effect !== 'none' && (sp < 1 || sz > 1) ? '#ffd34d' : 'rgba(232,230,255,0.55)';
       ctx.fillText(stats.join(' · '), nx, 40);
       // Round-win pips
-      for (let k = 0; k < MODE_INFO[mode].wins; k++) {
+      for (let k = 0; k < winsNeeded(mode, s.solo ? 0 : null); k++) {
         const px = left ? 14 + k * 20 : WORLD_W - 14 - k * 20;
         ctx.beginPath();
         ctx.arc(px, 64, 6, 0, Math.PI * 2);
@@ -644,14 +664,14 @@ export class Renderer {
     let center = sudden ? info.sudden : String(Math.ceil(s.timeLeft));
     if (s.mode === 'ttt' && s.ttt) {
       const turn = s.ttt.turn;
-      center = s.phase !== 'playing' ? '' : view.me === turn ? 'Your turn' : `${view.names[turn]}'s turn`;
+      center = s.phase !== 'playing' ? '' : view.me === turn ? 'Your turn' : s.solo ? 'Robot is thinking' : `${view.names[turn]}'s turn`;
       ctx.fillStyle = COLORS[turn];
       ctx.font = '700 32px "Fredoka", system-ui, sans-serif';
     }
     ctx.fillText(center, WORLD_W / 2, 28);
     ctx.font = '500 14px "Fredoka", system-ui, sans-serif';
     ctx.fillStyle = 'rgba(232,230,255,0.55)';
-    ctx.fillText(sudden ? info.suddenSub : `${info.name} · round ${s.round} · first to ${info.wins}`, WORLD_W / 2, 58);
+    ctx.fillText(sudden ? info.suddenSub : s.solo ? `Level ${shownLevel(s.roundWinner === null ? s.solo.level : s.solo.before)} · round ${s.round} · first to ${winsNeeded(s.mode, 0)}` : `${info.name} · round ${s.round} · first to ${info.wins}`, WORLD_W / 2, 58);
   }
 
   private drawBanner(view: View) {
@@ -662,20 +682,21 @@ export class Renderer {
     let color = '#fff';
     if (s.phase === 'countdown') {
       big = String(Math.max(1, Math.ceil(s.phaseTime)));
-      small = s.round === 1 ? MODE_INFO[s.mode].blurb : '';
+      small = s.round === 1 ? (s.solo && view.controls ? view.controls : MODE_INFO[s.mode].blurb) : '';
     } else if (s.phase === 'roundOver' && s.roundWinner === null) {
       big = 'Draw';
       small = 'Replaying the round';
     } else if (s.phase === 'roundOver' && s.roundWinner !== null) {
-      big = `${view.names[s.roundWinner]} wins the round`;
+      big = s.solo ? (s.roundWinner === 0 ? 'You win the round' : 'Robot wins the round') : `${view.names[s.roundWinner]} wins the round`;
       color = COLORS[s.roundWinner];
       small = describeChange(s.handicapBefore, s.handicap, view.names);
     } else if (s.phase === 'matchOver' && s.roundWinner !== null) {
-      big = `${view.names[s.roundWinner]} wins the match!`;
+      big = s.solo ? (s.roundWinner === 0 ? 'You win the match!' : 'Robot wins the match') : `${view.names[s.roundWinner]} wins the match!`;
       color = COLORS[s.roundWinner];
       small = describeChange(s.handicapBefore, s.handicap, view.names);
     }
     if (MODE_INFO[s.mode].effect === 'none' && s.roundWinner !== null) small = '';
+    if (s.solo && s.roundWinner !== null) small = soloChange(s);
     if (!big) return;
     ctx.fillStyle = 'rgba(7,7,13,0.55)';
     ctx.fillRect(0, ARENA.h / 2 - 80, ARENA.w, 150);
@@ -707,6 +728,19 @@ export class Renderer {
     ctx.arc(stick.thumb.x, stick.thumb.y, 26, 0, Math.PI * 2);
     ctx.fill();
   }
+}
+
+/** What the last round did to the level, in words. */
+function soloChange(s: Snapshot): string {
+  const { level, before } = s.solo!;
+  if (level === before) return `Still level ${shownLevel(level)}`;
+  const change =
+    MODE_INFO[s.mode].effect === 'none'
+      ? level > before
+        ? 'the robot plays better'
+        : 'the robot plays worse'
+      : describeChange(s.handicapBefore, s.handicap, ['you', 'the robot']);
+  return `${level > before ? 'Up' : 'Down'} to level ${shownLevel(level)}: ${change}`;
 }
 
 function hexA(hex: string, a: number): string {

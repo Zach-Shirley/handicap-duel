@@ -2,7 +2,7 @@
 
 **Status: playable and deployed.** Four games, and Zach and his sister have played it phone against computer. Balance is a first pass, and work continues as they play.
 
-**Live:** https://handicap-duel.vercel.app (you need two devices: a computer to host and a phone to join)
+**Live:** https://handicap-duel.vercel.app (alone against the robot on any device, or with a friend: a computer to host and a phone to join)
 
 A two-player party game built so a younger sibling can actually beat an older one. One player is on a computer and the other on a phone. Every round the computer player wins handicaps them a bit more, and every round the phone player wins takes some of that handicap back. Over a few matches the game settles where the weaker player wins about half the time.
 
@@ -34,6 +34,7 @@ The screenshots come from the one-keyboard practice mode, which is why the playe
 **Controls**
 - Computer: WASD or arrow keys. In tic-tac-toe, click.
 - Phone: put a thumb anywhere and drag; the joystick follows your thumb. In tic-tac-toe, tap.
+- **Play the robot** needs one person and one device. The host can also play it while waiting for the phone to join; the round stops as soon as they do.
 - **Practice on one keyboard** runs both players on one computer with no network.
 
 **Rules worth knowing**
@@ -53,6 +54,12 @@ The screenshots come from the one-keyboard practice mode, which is why the playe
 - There is no limit. Speed keeps shrinking by 8% of its current value and never reaches zero. Size keeps growing until the dot fills the arena from top to bottom.
 - The host can also set speed and size for both players by hand in the lobby, including boosts such as making the phone player faster. Both stats apply in every arena game. Being bigger is an advantage in Coin Rush and Paint.
 - The values are saved in the host computer's browser and carry over between matches and games.
+
+**Playing the robot**
+- Each game has its own level, starting at 10. Winning a round goes up one and losing goes down one, as far as 1. Matches are first to 3 (tic-tac-toe is first to 2).
+- In the arena games the robot always plays the same. At level 10 nobody has a handicap. Above it you carry one more step per level; below it the robot does.
+- In tic-tac-toe there is no handicap, so the level decides how far ahead the robot looks and how often it slips up.
+- Levels, and the hardest level you have won a round at, are saved in the browser. They never touch the handicap for two players.
 
 ## How it works
 
@@ -75,6 +82,7 @@ The screenshots come from the one-keyboard practice mode, which is why the playe
 - **Code layout**
   - `src/game.ts`: simulation and rules for all four games.
   - `src/handicap.ts`: the handicap math.
+  - `src/robot.ts`: the robot opponent for all four games.
   - `src/net.ts`: PeerJS host and guest links.
   - `src/render.ts`: Canvas 2D rendering with particles and screen shake.
   - `src/sound.ts`: procedural Web Audio sound effects; there are no audio files.

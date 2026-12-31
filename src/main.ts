@@ -1,7 +1,8 @@
 import './style.css';
 import QRCode from 'qrcode';
 import { createMatch, MODE_INFO, MODES, playMove, rematch, step, type GameEvent, type GameState, type Mode, type Vec } from './game';
-import { cloneHc, fromLegacy, MANUAL_SIZE_MIN, MANUAL_SPEED_MAX, MANUAL_SPEED_MIN, neutral, nudge, pct, sanitize, type Effect, type Handicaps, type Side, type Stat } from './handicap';
+import { Robot, readSolo } from './robot';
+import { cloneHc, fromLegacy, MANUAL_SIZE_MIN, MANUAL_SPEED_MAX, MANUAL_SPEED_MIN, levelHandicap, neutral, nudge, pct, sanitize, shownLevel, type Effect, type Handicaps, type Side, type Stat } from './handicap';
 import { bindKeyboard, readKeys, TouchStick } from './input';
 import { GuestLink, HostLink, normalizeCode, type HostMsg, type Snapshot } from './net';
 import { Renderer } from './render';
@@ -55,11 +56,14 @@ let savedHc = loadHandicaps();
 function saveHc() {
   save('hd.hc', JSON.stringify(savedHc));
 }
+const solo = readSolo(load('hd.solo', ''));
+let robot = new Robot();
+const touch = window.matchMedia('(pointer: coarse)').matches;
 const storedMode = load('hd.mode', 'coins') as Mode;
 let savedMode: Mode = MODES.includes(storedMode) ? storedMode : 'coins';
 
 // ---------- app state ----------
-type Screen = 'menu' | 'hostLobby' | 'host' | 'guestWait' | 'guest' | 'practice';
+type Screen = 'menu' | 'hostLobby' | 'host' | 'guestWait' | 'guest' | 'practice' | 'solo';
 let mode: Screen = 'menu';
 let host: HostLink | null = null;
 let guest: GuestLink | null = null;
@@ -138,6 +142,7 @@ function snapOf(s: GameState): Snapshot {
     roundWinner: s.roundWinner,
     handicap: cloneHc(s.handicap),
     handicapBefore: cloneHc(s.handicapBefore),
+    solo: s.solo === null ? null : { level: s.solo, before: s.soloBefore, best: solo[s.mode].best },
   };
 }
 
@@ -203,7 +208,8 @@ function menuScreen(prefillCode = '') {
              <button class="link" id="go-host">Host instead</button>`
           : `<button class="primary" id="go-host">Host a game</button>
              <div class="joinrow"><input id="code" maxlength="5" placeholder="CODE" aria-label="Room code" /><button id="go-join">Join</button></div>
-             <button class="link" id="go-practice">Practice on one keyboard</button>`
+             <button id="go-solo" class="wide-btn"><b>Play the robot</b><small>Just you, right now</small></button>
+             ${touch ? '' : '<button class="link" id="go-practice">Practice on one keyboard</button>'}`
       }
       <p class="err" id="err"></p>
     </div>`);
@@ -236,7 +242,11 @@ function menuScreen(prefillCode = '') {
     unlockAudio();
     startPractice();
   });
-  if (!joining) nameEl.focus();
+  document.getElementById('go-solo')?.addEventListener('click', () => {
+    unlockAudio();
+    soloScreen();
+  });
+  if (!joining && !touch) nameEl.focus();
 }
 
 async function startHosting() {
@@ -246,10 +256,17 @@ async function startHosting() {
   show(`<div class="panel"><h2>Opening a room…</h2></div>`);
   host = new HostLink({
     onGuest(name) {
-      names[1] = name;
+      names = [nameOr('Player 1'), name]; // a robot round may have changed them
       lobbyStatus = `${name} joined!`;
       host?.send({ t: 'welcome', hostName: names[0], guestName: name });
       sendLobby();
+      // A person beats a robot: whatever round is running, go and start the real match.
+      if (mode === 'solo') {
+        state = null;
+        paused = false;
+        mode = 'hostLobby';
+        sfx.win();
+      }
       if (mode === 'hostLobby') renderLobby();
     },
     onGuestLeft() {
@@ -345,6 +362,11 @@ function renderLobby() {
           <p class="code">${host.code}</p>
           <p class="hint url">${esc(url)}</p>
           <p class="status ${ready ? 'ok' : ''}">${esc(lobbyStatus)}</p>
+          ${
+            ready
+              ? '<button class="primary" id="start">Start match</button>'
+              : '<button class="wide-btn" id="wait-solo"><b>Play the robot while you wait</b><small>You come back here when they join</small></button>'
+          }
         </div>
       </div>
       <p class="label pick">Pick a game</p>
@@ -360,8 +382,7 @@ function renderLobby() {
                 : `In ${MODE_INFO[savedMode].name}, each round the computer player wins makes them ${MODE_INFO[savedMode].effect === 'size' ? 'bigger' : 'slower'}, with no limit. Speed and size both apply in every arena game. Bigger helps in Coin Rush and Paint.`
             } Saved on this computer.</p>
           </div>
-          <button class="primary" id="start" ${ready ? '' : 'disabled'}>${ready ? 'Start match' : 'Waiting for player 2…'}</button>
-          <p class="hint">You: WASD or arrow keys. Phone: drag a thumb anywhere.</p>
+          <p class="hint">${touch ? 'Drag a thumb anywhere to move.' : 'You: WASD or arrow keys. Phone: drag a thumb anywhere.'}</p>
         </div>
       </div>
     </div>`);
@@ -388,7 +409,11 @@ function renderLobby() {
     renderLobby();
   });
   document.getElementById('h-reset')!.addEventListener('click', () => commit(neutral()));
-  document.getElementById('start')!.addEventListener('click', () => {
+  document.getElementById('wait-solo')?.addEventListener('click', () => {
+    unlockAudio();
+    soloScreen();
+  });
+  document.getElementById('start')?.addEventListener('click', () => {
     if (!host?.connected) return;
     unlockAudio();
     state = createMatch(savedHc, savedMode);
@@ -539,6 +564,66 @@ function startPractice() {
   document.getElementById('back')!.addEventListener('click', () => leave());
 }
 
+/** Pick a game to play alone. With a room open, leaving comes back to the lobby. */
+function soloScreen() {
+  mode = 'solo';
+  state = null;
+  paused = false;
+  corner.classList.remove('hidden');
+  const portrait = window.innerHeight > window.innerWidth;
+  show(`
+    <div class="panel wide">
+      <h2>Play the robot</h2>
+      <p class="hint">Win a round and you go up a level, and it gets harder. Lose one and you come back down. Level 10 is even.</p>
+      <div class="modes">${MODES.map((m) => {
+        const r = solo[m];
+        return `<button class="mode" data-mode="${m}"><b>${MODE_INFO[m].name}</b><small>${MODE_INFO[m].blurb}</small>
+          <i>Level ${shownLevel(r.level)}${r.best === null ? '' : ` · best win: ${shownLevel(r.best)}`}</i></button>`;
+      }).join('')}</div>
+      ${touch && portrait ? '<p class="warn">Turn your phone sideways for a bigger arena.</p>' : ''}
+      <button class="link" id="back">Back</button>
+    </div>`);
+  bindModePicker(startSolo);
+  document.getElementById('back')!.addEventListener('click', leaveSolo);
+}
+
+function startSolo(m: Mode) {
+  const level = solo[m].level;
+  robot = new Robot();
+  acc = 0;
+  names = [nameOr('You'), 'Robot'];
+  state = createMatch(levelHandicap(level, MODE_INFO[m].effect), m, Math.random, level);
+  endShown = false;
+  show('');
+  void keepAwake();
+}
+
+function leaveSolo() {
+  if (!host) return leave();
+  state = null;
+  paused = false;
+  releaseAwake();
+  mode = 'hostLobby';
+  names = [nameOr('Player 1'), 'Player 2'];
+  renderLobby();
+}
+
+/** Keep the level, and the hardest level a round was won at. */
+function saveSolo(s: GameState) {
+  const r = solo[s.mode];
+  r.level = s.solo ?? 0;
+  if (s.roundWinner === 0) r.best = Math.max(r.best ?? s.soloBefore, s.soloBefore);
+  save('hd.solo', JSON.stringify(solo));
+}
+
+function soloOver() {
+  const m = state!.mode;
+  show(`<div class="panel bottom"><button class="primary" id="again">Play level ${shownLevel(solo[m].level)}</button><button id="games">Games</button><button id="menu">${host ? 'Lobby' : 'Menu'}</button></div>`);
+  document.getElementById('again')!.addEventListener('click', () => startSolo(m));
+  document.getElementById('games')!.addEventListener('click', soloScreen);
+  document.getElementById('menu')!.addEventListener('click', leaveSolo);
+}
+
 async function goFullscreen() {
   try {
     if (!document.fullscreenElement) {
@@ -574,10 +659,14 @@ muteBtn.addEventListener('click', () => {
 });
 document.getElementById('btn-full')!.addEventListener('click', () => void goFullscreen());
 document.getElementById('btn-leave')!.addEventListener('click', () => {
-  if (confirm('Leave this game?')) leave();
+  if (mode === 'solo') {
+    if (state) soloScreen();
+    else leaveSolo();
+  } else if (confirm('Leave this game?')) leave();
 });
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && mode === 'practice') leave();
+  else if (e.key === 'Escape' && mode === 'solo') state ? soloScreen() : leaveSolo();
 });
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
@@ -601,7 +690,7 @@ canvas.addEventListener('pointerup', (e) => {
   const hit = renderer.hitTtt(e.clientX, e.clientY);
   if (!hit) return;
   unlockAudio();
-  if ((mode === 'host' || mode === 'practice') && state?.mode === 'ttt') {
+  if ((mode === 'host' || mode === 'practice' || mode === 'solo') && state?.mode === 'ttt') {
     const who = mode === 'practice' ? state.ttt.turn : 0;
     playMove(state, who, hit.board, hit.cell);
   } else if (mode === 'guest') {
@@ -642,14 +731,15 @@ function tick(now: number) {
   const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
   last = now;
 
-  if ((mode === 'host' || mode === 'practice') && state) {
+  if ((mode === 'host' || mode === 'practice' || mode === 'solo') && state) {
     if (!paused) acc += dt;
     while (acc >= FIXED) {
       const stale = now - guestInputAt > 500;
+      const me = stick.active ? stick.read() : readKeys('both');
       const inputs: [Vec, Vec] =
         mode === 'practice'
           ? [readKeys('wasd'), readKeys('arrows')]
-          : [readKeys('both'), stale ? { x: 0, y: 0 } : guestInput];
+          : [me, mode === 'solo' ? robot.steer(state, FIXED) : stale ? { x: 0, y: 0 } : guestInput];
       step(state, inputs, FIXED);
       acc -= FIXED;
     }
@@ -657,8 +747,9 @@ function tick(now: number) {
     state.events = [];
     if (events.length) {
       renderer.effects(events);
-      playSounds(events, mode === 'host' ? 0 : null);
-      pendingNetEvents.push(...events);
+      playSounds(events, mode === 'practice' ? null : 0);
+      if (mode === 'host') pendingNetEvents.push(...events);
+      if (mode === 'solo' && events.some((e) => e.kind === 'round' || e.kind === 'match')) saveSolo(state);
       if (mode === 'host' && events.some((e) => e.kind === 'round' || e.kind === 'match')) {
         savedHc = cloneHc(state.handicap);
         saveHc();
@@ -674,10 +765,12 @@ function tick(now: number) {
     else if (!endShown) {
       endShown = true;
       if (mode === 'host') matchOverPanel(true);
+      else if (mode === 'solo') soloOver();
       else practiceOver();
     }
-    const canPlay = state.mode === 'ttt' && state.phase === 'playing' && (mode === 'practice' ? !paused : state.ttt.turn === 0);
-    renderer.draw({ snap: snapOf(state), names, me: mode === 'host' ? 0 : null, canPlay }, dt);
+    const canPlay = state.mode === 'ttt' && state.phase === 'playing' && (mode === 'practice' ? !paused : !paused && state.ttt.turn === 0);
+    const controls = state.mode === 'ttt' ? '' : touch ? 'Drag your thumb anywhere to move' : 'Move with WASD or the arrow keys';
+    renderer.draw({ snap: snapOf(state), names, me: mode === 'practice' ? null : 0, canPlay, controls, stick: state.mode === 'ttt' || mode === 'practice' ? null : stick }, dt);
   } else if (mode === 'guest') {
     if (now - lastSend >= 33) {
       const kb = readKeys('both');
@@ -702,16 +795,16 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 
-/** Practice shares one screen, so it can wait. A match between two devices can't. */
+/** Practice and the robot are on one screen, so they can wait. A match between two devices can't. */
 function pausePractice() {
-  if (mode !== 'practice' || !state || state.phase === 'matchOver' || paused) return;
+  if ((mode !== 'practice' && mode !== 'solo') || !state || state.phase === 'matchOver' || paused) return;
   paused = true;
   show(`<div class="panel bottom"><p>Paused</p><button class="primary" id="resume">Resume</button><button id="menu">Menu</button></div>`);
   document.getElementById('resume')!.addEventListener('click', () => {
     paused = false;
     show('');
   });
-  document.getElementById('menu')!.addEventListener('click', leave);
+  document.getElementById('menu')!.addEventListener('click', mode === 'solo' ? soloScreen : leave);
 }
 window.addEventListener('blur', pausePractice);
 document.addEventListener('visibilitychange', () => {

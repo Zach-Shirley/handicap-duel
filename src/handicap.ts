@@ -98,6 +98,27 @@ export function applyRoundResult(prev: Handicaps, winner: Side, effect: Effect):
   return h;
 }
 
+/**
+ * Playing alone, one level is one step: above 0 the player is held back,
+ * below 0 the robot is. A win goes up a level and a loss comes back down.
+ */
+export const MIN_LEVEL = -9;
+/** Levels are shown from 1. Level 10 is the even one, where nobody has a handicap. */
+export const shownLevel = (level: number): number => level - MIN_LEVEL + 1;
+
+export function levelHandicap(level: number, effect: Effect): Handicaps {
+  const h = neutral();
+  const who: Side = level > 0 ? 0 : 1;
+  const n = Math.abs(level);
+  if (effect === 'speed') h.speed[who] = Math.round(SPEED_FACTOR ** n * 10000) / 10000;
+  else if (effect === 'size') h.size[who] = Math.round((1 + SIZE_STEP * n) * 10000) / 10000;
+  return h;
+}
+
+export function nextLevel(level: number, won: boolean): number {
+  return Math.max(MIN_LEVEL, level + (won ? 1 : -1));
+}
+
 /** Lobby +/- buttons. dir = +1 means "more" of the value (faster / bigger). */
 export function nudge(prev: Handicaps, who: Side, effect: Stat, dir: 1 | -1): Handicaps {
   const h = cloneHc(prev);

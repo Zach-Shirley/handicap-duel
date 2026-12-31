@@ -1,4 +1,4 @@
-import { applyRoundResult, cloneHc, type Effect, type Handicaps, type Side } from './handicap';
+import { applyRoundResult, cloneHc, levelHandicap, nextLevel, type Effect, type Handicaps, type Side } from './handicap';
 
 export const ARENA = { w: 1000, h: 625 };
 export const PLAYER_R = 24;
@@ -10,6 +10,8 @@ export const ROUND_TIME = 30;
 export const COUNTDOWN_TIME = 3;
 export const ROUND_OVER_TIME = 3.5;
 export const WINS_TO_MATCH = 5;
+/** Matches against the robot are shorter. */
+export const SOLO_WINS = 3;
 export const MAX_COINS = 3;
 export const COIN_RESPAWN = 0.6;
 export const BIG_COIN_CHANCE = 0.12;
@@ -176,6 +178,9 @@ export interface GameState {
   roundWinner: Side | null;
   handicap: Handicaps;
   handicapBefore: Handicaps;
+  /** Level against the robot, or null when two people play. */
+  solo: number | null;
+  soloBefore: number;
   events: GameEvent[];
 }
 
@@ -183,7 +188,11 @@ function makePlayer(x: number, y: number, speed: number, r: number): Player {
   return { x, y, vx: 0, vy: 0, kx: 0, ky: 0, score: 0, speed, r, alive: true };
 }
 
-export function createMatch(handicap: Handicaps, mode: Mode = 'coins', rng: Rng = Math.random): GameState {
+export function winsNeeded(mode: Mode, solo: number | null): number {
+  return solo === null ? MODE_INFO[mode].wins : Math.min(SOLO_WINS, MODE_INFO[mode].wins);
+}
+
+export function createMatch(handicap: Handicaps, mode: Mode = 'coins', rng: Rng = Math.random, solo: number | null = null): GameState {
   const state: GameState = {
     mode,
     phase: 'countdown',
@@ -202,6 +211,8 @@ export function createMatch(handicap: Handicaps, mode: Mode = 'coins', rng: Rng 
     roundWinner: null,
     handicap: cloneHc(handicap),
     handicapBefore: cloneHc(handicap),
+    solo,
+    soloBefore: solo ?? 0,
     events: [],
   };
   startRound(state, rng);
@@ -525,8 +536,14 @@ function endRound(state: GameState, winner: Side): void {
   state.roundWinner = winner;
   state.roundWins[winner] += 1;
   state.handicapBefore = cloneHc(state.handicap);
-  state.handicap = applyRoundResult(state.handicap, winner, MODE_INFO[state.mode].effect);
-  if (state.roundWins[winner] >= MODE_INFO[state.mode].wins) {
+  if (state.solo === null) {
+    state.handicap = applyRoundResult(state.handicap, winner, MODE_INFO[state.mode].effect);
+  } else {
+    state.soloBefore = state.solo;
+    state.solo = nextLevel(state.solo, winner === 0);
+    state.handicap = levelHandicap(state.solo, MODE_INFO[state.mode].effect);
+  }
+  if (state.roundWins[winner] >= winsNeeded(state.mode, state.solo)) {
     state.phase = 'matchOver';
     state.phaseTime = 0;
     state.events.push({ kind: 'match', winner });
