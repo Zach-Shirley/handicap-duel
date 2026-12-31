@@ -18,7 +18,7 @@ import {
 import { MIN_LEVEL, type Side } from './handicap';
 
 /**
- * The robot, for playing alone. Its skill in the arena games never changes:
+ * The robot, for playing alone. Its skill in each arena game never changes:
  * the level changes the handicap instead. Above 0 the player is held back,
  * below 0 the robot is. In tic-tac-toe the level sets how well it plays.
  */
@@ -57,6 +57,8 @@ export interface Skill {
   miss: number;
 }
 export const ROBOT: Skill = { react: 0.3, wobble: 0.4, miss: 0.1 };
+/** In Meteor Dodge one slip ends the round, so the robot slips more: a newcomer wins about half of the first rounds. */
+export const METEOR_ROBOT: Skill = { react: 0.45, wobble: 0.6, miss: 0.25 };
 
 export class Robot {
   private wait = 0;
@@ -67,11 +69,13 @@ export class Robot {
 
   constructor(
     private who: Side = 1,
-    private skill: Skill = ROBOT,
+    private fixed?: Skill,
   ) {}
+  private skill: Skill = ROBOT;
 
   /** The stick direction for this step. In tic-tac-toe it plays its own moves. */
   steer(s: GameState, dt: number, rng: Rng = Math.random): Vec {
+    this.skill = this.fixed ?? (s.mode === 'meteor' ? METEOR_ROBOT : ROBOT);
     if (s.mode === 'ttt') {
       if (s.phase !== 'playing' || s.ttt.turn !== this.who) this.think = 0;
       else if ((this.think += dt) > 0.8) {

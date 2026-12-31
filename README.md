@@ -57,7 +57,7 @@ The screenshots come from the one-keyboard practice mode, which is why the playe
 
 **Playing the robot**
 - Each game has its own level, starting at 10. Winning a round goes up one and losing goes down one, as far as 1. Matches are first to 3 (tic-tac-toe is first to 2).
-- In the arena games the robot always plays the same. At level 10 nobody has a handicap. Above it you carry one more step per level; below it the robot does.
+- In each arena game the robot always plays the same, and it slips more in Meteor Dodge, where one hit ends the round. At level 10 nobody has a handicap. Above it you carry one more step per level; below it the robot does.
 - In tic-tac-toe there is no handicap, so the level decides how far ahead the robot looks and how often it slips up.
 - Levels, and the hardest level you have won a round at, are saved in the browser. They never touch the handicap for two players.
 

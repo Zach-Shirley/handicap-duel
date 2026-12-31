@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createMatch, MODES, playMove, SOLO_WINS, step, type GameState, type Mode } from '../src/game';
 import { levelHandicap, MIN_LEVEL, neutral, nextLevel } from '../src/handicap';
 import { MODE_INFO } from '../src/game';
-import { pickMove, readSolo, Robot } from '../src/robot';
+import { pickMove, readSolo, Robot, type Skill } from '../src/robot';
 
 function seeded(seed = 1) {
   let s = seed;
@@ -63,6 +63,20 @@ describe('the robot', () => {
     let n = 0;
     for (let seed = 1; seed <= 12; seed++) if (idleRound('meteor', 0, seed).roundWinner === 1) n++;
     expect(n).toBeGreaterThanOrEqual(8);
+  });
+  it('gives a newcomer a fair start in Meteor Dodge', () => {
+    const newcomer: Skill = { react: 0.6, wobble: 0.8, miss: 0.3 };
+    let won = 0;
+    for (let seed = 1; seed <= 40; seed++) {
+      const rng = seeded(seed * 7919);
+      const s = solo('meteor', 0, rng);
+      const me = new Robot(0, newcomer);
+      const robot = new Robot();
+      for (let i = 0; i < 60 * 120 && s.phase !== 'roundOver'; i++) step(s, [me.steer(s, 1 / 60, rng), robot.steer(s, 1 / 60, rng)], 1 / 60, rng);
+      if (s.roundWinner === 0) won++;
+    }
+    expect(won).toBeGreaterThanOrEqual(12);
+    expect(won).toBeLessThanOrEqual(28);
   });
   it('finishes a whole tic-tac-toe match with legal moves only', () => {
     const rng = seeded(4);

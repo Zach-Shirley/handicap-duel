@@ -159,6 +159,7 @@ button.small { font-size: 13px; padding: 6px 10px; }
 #corner { position: fixed; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 6px; z-index: 5; }
 #corner.hidden { display: none; }
 #corner button { width: 40px; height: 40px; padding: 0; font-size: 18px; border-radius: 12px; background: rgba(20, 18, 38, 0.7); }
+@media (max-width: 640px) and (orientation: portrait) { #corner { flex-direction: row; } }
 @media (max-width: 640px), (max-height: 520px) {
   .lobby { flex-direction: column; gap: 14px; text-align: center; }
   .hbtns { justify-content: center; }
